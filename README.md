@@ -98,5 +98,5 @@ src/
 ## 📄 许可证与作者
 
 - 许可证：MIT
-- 作者：郭博闻（gbw-bo）
+- 作者：gbw-bo
 - 项目地址：<https://github.com/gbw-bo/sentence-master>
