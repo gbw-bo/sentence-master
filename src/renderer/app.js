@@ -175,77 +175,22 @@ async function init() {
   } catch (e) {}
   api.onTheme(isDark => applyTheme(isDark));
 
-  // 云端同步：把已保存的自定义代理应用到主进程网络栈（主进程默认已设系统代理，这里仅在用户填过自定义代理时覆盖）
-  try { await api.setProxy(localStorage.getItem('sm_sb_proxy') || ''); } catch (e) {}
-
-  // 启动自动同步：已登录则拉取云端数据合并到本地（last-write-wins），失败不影响启动
-  try { await sbAutoSyncOnStart(); } catch (e) {}
-
   navigate('learn');
 }
 
-/* ============ 云端同步（Supabase） ============ */
-let _sb = null;
-function sbConfigured() { return !!localStorage.getItem('sm_sb_url') && !!localStorage.getItem('sm_sb_anon'); }
-function getSupabase() {
-  if (_sb) return _sb;
-  const url = localStorage.getItem('sm_sb_url'), key = localStorage.getItem('sm_sb_anon');
-  if (!url || !key || !window.supabase) return null;
-  try {
-    // 给所有 Supabase 请求加 20 秒超时，避免网络卡死时界面一直转圈
-    const sbFetch = (input, init = {}) => {
-      const ctrl = new AbortController();
-      const to = setTimeout(() => ctrl.abort(), 20000);
-      return fetch(input, Object.assign({}, init, { signal: ctrl.signal })).finally(() => clearTimeout(to));
-    };
-    _sb = window.supabase.createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true }, global: { fetch: sbFetch } });
-  }
-  catch (e) { _sb = null; }
-  return _sb;
-}
-async function sbSession() {
-  const sb = getSupabase(); if (!sb) return null;
-  try { const { data } = await sb.auth.getSession(); return data.session || null; } catch (e) { return null; }
-}
-async function sbSignIn(email, password) {
-  const sb = getSupabase(); if (!sb) throw new Error('未配置 Supabase');
-  return sb.auth.signInWithPassword({ email, password });
-}
-async function sbSignUp(email, password) {
-  const sb = getSupabase(); if (!sb) throw new Error('未配置 Supabase');
-  return sb.auth.signUp({ email, password });
-}
-async function sbSignOut() {
-  const sb = getSupabase(); if (sb) { try { await sb.auth.signOut(); } catch (e) {} }
-  _sb = null; localStorage.removeItem('sm_sb_user');
-}
-async function sbUpload() {
-  const sb = getSupabase(); const s = await sbSession();
-  if (!sb || !s) throw new Error('请先登录');
-  const payload = JSON.stringify(DATA);
-  const ts = new Date().toISOString();
-  const { error } = await sb.from('sync_data').upsert({ user_id: s.user.id, payload, updated_at: ts });
-  if (error) throw error;
-  DATA.syncAt = Date.now(); try { await save(); } catch (e) {}
-}
-async function sbDownload() {
-  const sb = getSupabase(); const s = await sbSession();
-  if (!sb || !s) throw new Error('请先登录');
-  const { data, error } = await sb.from('sync_data').select('payload,updated_at').eq('user_id', s.user.id).maybeSingle();
-  if (error) throw error;
-  if (!data) return false;
-  const remoteTs = new Date(data.updated_at).getTime();
-  if (!DATA.syncAt || remoteTs > DATA.syncAt) {
-    try { const remote = JSON.parse(data.payload); DATA = remote; DATA.syncAt = remoteTs; await save(); }
-    catch (e) { throw new Error('云端数据解析失败'); }
-  }
-  return true;
-}
-
 /* ============ 导航 ============ */
-async function navigate(page) {
+// 导航栈：侧栏的「今日学习/复习/句式库/模板/我的」是顶层页面；
+// 从「我的」进「设置」、从「设置」进「更新」是子层级。进入子层级时把上一级压栈，
+// 子页面左上角的「← 返回」按钮调用 navBack() 回到上一级；点侧栏顶层项则清空栈。
+let navStack = [];
+const TOP_PAGES = ['learn', 'review', 'library', 'template', 'me'];
+async function navigate(page, opts) {
+  opts = opts || {};
+  if (TOP_PAGES.includes(page)) navStack = [];
+  else if (!opts.noPush && currentPage) navStack.push(currentPage);
   currentPage = page;
-  document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.page === page));
+  const act = (page === 'settings' || page === 'update') ? 'me' : page;
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.page === act));
   renderSidebar();
   const main = $('#main');
   if (page === 'learn') main.innerHTML = renderLearn();
@@ -256,6 +201,11 @@ async function navigate(page) {
   else if (page === 'settings') { main.innerHTML = renderSettings(); bindSettings(); }
   else if (page === 'update') { main.innerHTML = await renderUpdate(); renderUpdateStatus(); }
   main.scrollTop = 0;
+}
+function navBack() {
+  const prev = navStack.pop();
+  if (prev) navigate(prev, { noPush: true });
+  else navigate('me');
 }
 
 function renderSidebar() {
@@ -749,7 +699,9 @@ function copyTemplate(id) {
 /* ============ 设置 ============ */
 function renderSettings() {
   const s = DATA.settings;
-  let html = `<div class="page"><h1>设置</h1><div class="sub">个性化你的学习节奏。改完会自动保存。</div>
+  let html = `<div class="page">
+    <div class="page-head"><button class="back-btn" onclick="navBack()">← 返回</button></div>
+    <h1>设置</h1><div class="sub">个性化你的学习节奏。改完会自动保存。</div>
   <div class="card">
     <div class="set-row"><div><div class="lab">每日目标</div><div class="desc">每天学会几个句式（默认 1 个，稳扎稳打）</div></div>
       <div class="ctrl"><input type="number" id="setGoal" min="1" max="5" value="${s.dailyGoal || 1}" style="width:80px"></div></div>
@@ -822,56 +774,10 @@ async function doChangeDataDir() {
   renderSettings();
 }
 
-/* ============ 我的（账号与同步） ============ */
-function fmtSync(ts) {
-  if (!ts) return '从未同步';
-  const d = new Date(ts), p = n => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-function sbUser() { try { return JSON.parse(localStorage.getItem('sm_sb_user') || 'null'); } catch (e) { return null; } }
-function renderMeAccount() {
-  if (!sbConfigured()) {
-    return `<div class="set-row" style="flex-direction:column;align-items:stretch;gap:10px">
-      <div class="note" style="margin:0">首次使用需填写你的 Supabase 项目地址与匿名密钥（anon key）。到 supabase.com 免费建项目，于 Project Settings → API 复制 URL 与 anon key 粘贴于此；并在该项目的 SQL Editor 中运行本项目 <code style="font-family:monospace">supabase/schema.sql</code> 建表（仅首次）。学习数据将存入你自己的免费项目，不经过我们的服务器。</div>
-      <input type="text" id="sbUrl" class="inp" placeholder="https://xxxx.supabase.co" value="${esc(localStorage.getItem('sm_sb_url') || '')}">
-      <input type="password" id="sbKey" class="inp" placeholder="anon key（public）" value="${esc(localStorage.getItem('sm_sb_anon') || '')}">
-      <input type="text" id="sbProxy" class="inp" placeholder="代理（可选）如 http://127.0.0.1:7890" value="${esc(localStorage.getItem('sm_sb_proxy') || '')}">
-      <div class="note" style="margin:0;font-size:12px">若你的网络无法直接访问 supabase.co，请填本机代理（如 Clash 默认 7890 端口）。留空则使用系统代理。</div>
-      <div class="btn-row">
-        <button class="btn primary sm" onclick="sbSaveConfig()">保存配置</button>
-        <button class="btn sm" onclick="sbTestConn()">测试连接</button>
-      </div>
-      <div id="sbMsg" class="note" style="margin:0;display:none"></div>
-    </div>`;
-  }
-  const u = sbUser();
-  if (!u) {
-    return `<div class="set-row" style="flex-direction:column;align-items:stretch;gap:10px">
-      <div class="lab">登录 / 注册</div>
-      <input type="email" id="sbEmail" class="inp" placeholder="邮箱">
-      <input type="password" id="sbPwd" class="inp" placeholder="密码（至少 6 位）">
-      <div class="btn-row">
-        <button class="btn primary sm" onclick="sbLogin()">登录</button>
-        <button class="btn sm" onclick="sbRegister()">注册</button>
-      </div>
-      <div id="sbMsg" class="note" style="margin:0;display:none"></div>
-      <div class="note" style="margin:0">还没有账号？点「注册」用邮箱创建一个（密码用于登录，可自行管理）。</div>
-    </div>`;
-  }
-  return `<div class="set-row" style="flex-direction:column;align-items:stretch;gap:10px">
-    <div><div class="lab">已登录</div><div class="desc">${esc(u.email || '')}</div></div>
-    <div class="desc">上次同步：${fmtSync(DATA.syncAt)}</div>
-    <div class="btn-row">
-      <button class="btn primary sm" onclick="sbSyncNow()">立即同步</button>
-      <button class="btn sm" onclick="sbSignOutClick()">退出登录</button>
-    </div>
-    <div id="sbMsg" class="note" style="margin:0;display:none"></div>
-  </div>`;
-}
+/* ============ 我的 ============ */
 function renderMe() {
-  return `<div class="page"><h1>我的</h1><div class="sub">登录账号，在多台设备间同步你的学习数据。</div>
-  <div class="card" id="meAccount">${renderMeAccount()}</div>
-  <div class="card" style="margin-top:16px">
+  return `<div class="page"><h1>我的</h1><div class="sub">学习数据保存在本机，可随时在「设置」中导出备份；换电脑时用备份文件迁移即可，无需联网账号。</div>
+  <div class="card" style="margin-top:8px">
     <div class="set-row" style="border:0;cursor:pointer" onclick="navigate('settings')">
       <div><div class="lab">⚙️ 设置</div><div class="desc">学习目标、外观主题、数据备份等</div></div>
       <div class="ctrl" style="font-size:20px;color:var(--ink-faint)">›</div>
@@ -879,100 +785,18 @@ function renderMe() {
   </div>
   <div class="card" style="margin-top:16px">
     <div class="set-row" style="border:0"><div><div class="lab">关于</div></div></div>
-    <div class="note" style="margin:0">句式大师 SentenceMaster · 当前版本 ${esc(CURRENT_VER || '')} · 学习数据经 Supabase 在你自己的云端同步。</div>
+    <div class="note" style="margin:0">句式大师 SentenceMaster · 当前版本 ${esc(CURRENT_VER || '')} · 你的学习数据只保存在本机，不上传任何云端服务器。</div>
   </div></div>`;
 }
-function sbMsg(msg, ok) {
-  const el = document.getElementById('sbMsg'); if (!el) return;
-  el.style.display = 'block';
-  el.style.background = ok ? 'var(--accent-soft)' : '#fef2f2';
-  el.style.borderColor = ok ? 'transparent' : '#fecaca';
-  el.style.color = ok ? 'var(--accent)' : '#b91c1c';
-  el.textContent = msg;
-}
 function bindMe() { /* 交互均通过内联 onclick 处理，无需额外绑定 */ }
-async function sbSaveConfig() {
-  const url = (document.getElementById('sbUrl').value || '').trim();
-  const key = (document.getElementById('sbKey').value || '').trim();
-  const proxy = (document.getElementById('sbProxy').value || '').trim();
-  if (!url || !key) { sbMsg('请填写 URL 与 anon key', false); return; }
-  localStorage.setItem('sm_sb_url', url); localStorage.setItem('sm_sb_anon', key);
-  if (proxy) localStorage.setItem('sm_sb_proxy', proxy); else localStorage.removeItem('sm_sb_proxy');
-  try { await api.setProxy(proxy); } catch (e) {}
-  _sb = null;
-  toast('Supabase 配置已保存');
-  sbTestConn();
-}
-async function sbLogin() {
-  const email = (document.getElementById('sbEmail').value || '').trim();
-  const pwd = (document.getElementById('sbPwd').value || '').trim();
-  if (!email || !pwd) { sbMsg('请输入邮箱与密码', false); return; }
-  try {
-    const r = await sbSignIn(email, pwd);
-    if (r.error) throw r.error;
-    if (r.data && r.data.user) localStorage.setItem('sm_sb_user', JSON.stringify({ id: r.data.user.id, email: r.data.user.email }));
-    toast('登录成功');
-    navigate('me'); sbSyncNow();
-  } catch (e) { sbMsg((e && e.message) || '登录失败', false); }
-}
-async function sbRegister() {
-  const email = (document.getElementById('sbEmail').value || '').trim();
-  const pwd = (document.getElementById('sbPwd').value || '').trim();
-  if (!email || !pwd) { sbMsg('请输入邮箱与密码', false); return; }
-  if (pwd.length < 6) { sbMsg('密码至少 6 位', false); return; }
-  try {
-    const r = await sbSignUp(email, pwd);
-    if (r.error) throw r.error;
-    if (r.data && r.data.user) localStorage.setItem('sm_sb_user', JSON.stringify({ id: r.data.user.id, email: r.data.user.email }));
-    sbMsg('注册成功，已自动登录', true);
-    navigate('me'); sbSyncNow();
-  } catch (e) { sbMsg((e && e.message) || '注册失败', false); }
-}
-async function sbSyncNow() {
-  try {
-    await sbUpload();
-    sbMsg('已同步到云端 ✔', true);
-    toast('已同步到云端 ✔');
-    const acc = document.getElementById('meAccount'); if (acc) acc.innerHTML = renderMeAccount();
-  } catch (e) { sbMsg((e && e.message) || '同步失败', false); toast('同步失败'); }
-}
-async function sbSignOutClick() {
-  await sbSignOut();
-  toast('已退出登录');
-  navigate('me');
-}
-async function sbTestConn() {
-  const url = (localStorage.getItem('sm_sb_url') || '').trim();
-  if (!url) { sbMsg('请先填写 URL 与 anon key', false); return; }
-  sbMsg('正在测试连接…（最多 10 秒）', true);
-  const ctrl = new AbortController();
-  const to = setTimeout(() => ctrl.abort(), 10000);
-  try {
-    const res = await fetch(url.replace(/\/+$/, '') + '/auth/v1/health', { method: 'GET', signal: ctrl.signal });
-    clearTimeout(to);
-    if (res.ok || res.status === 400 || res.status === 401) {
-      sbMsg('连接成功 ✔ 现在可以登录 / 注册了', true);
-    } else {
-      sbMsg('服务器返回 ' + res.status + '（网络已通，但请检查项目 / 表是否就绪）', true);
-    }
-  } catch (e) {
-    clearTimeout(to);
-    const msg = (e && e.message) || String(e);
-    sbMsg('仍然连不上：' + msg + '。若你开着加速器，请在上方填它的代理地址（如 http://127.0.0.1:7890）；若本机无代理且浏览器也打不开 supabase.com，则需改用国内云方案（告诉我，我帮你换成腾讯云）。', false);
-  }
-}
-async function sbAutoSyncOnStart() {
-  const s = await sbSession();
-  if (!s) return;
-  if (s.user && !localStorage.getItem('sm_sb_user')) localStorage.setItem('sm_sb_user', JSON.stringify({ id: s.user.id, email: s.user.email }));
-  try { await sbDownload(); } catch (e) {}
-}
 
 /* ============ 更新 ============ */
 async function renderUpdate() {
   const ver = await api.version();
   CURRENT_VER = ver;
-  let html = `<div class="page"><h1>更新</h1><div class="sub">保持更新，才能用上更多句式和更好用的功能。更新通过 GitHub 自动推送，点一下就能下载安装。</div>
+  let html = `<div class="page">
+    <div class="page-head"><button class="back-btn" onclick="navBack()">← 返回</button></div>
+    <h1>更新</h1><div class="sub">保持更新，才能用上更多句式和更好用的功能。更新通过 GitHub 自动推送，点一下就能下载安装。</div>
   <div class="card">
     <div class="ver-box">
       <div class="ver-pill">v${esc(ver)}</div>
@@ -984,7 +808,8 @@ async function renderUpdate() {
   <div class="card" style="margin-top:16px">
     <div style="font-weight:800;margin-bottom:6px">更新日志</div>
     <div class="changelog"><ul>
-      <li><b>v1.4.1</b>（当前）修复登录报「Failed to fetch」：App 此前直连 Supabase 服务器，而 supabase.co 在部分网络下被阻断。现新增代理支持——主进程默认走系统代理，并在「我的」页可手动填写本机代理（如 Clash 的 7890 端口）；新增「测试连接」按钮可一键诊断网络是否可达。学习数据仍只存于你自己的 Supabase 免费项目。</li>
+      <li><b>v1.4.2</b>（当前）撤销云端同步、补全返回按钮：经实测，supabase.co 在中国大陆直连被阻断、且 Supabase 需要实名，你无法稳定使用多端同步；故此版本彻底移除了 Supabase 账号 / 同步 / 代理相关代码，「我的」页回归纯本地（仅含设置与关于）。同时修复导航缺陷——「我的 → 设置 → 更新」每一级左上角均新增「← 返回」按钮，可逐级退回上一级菜单。</li>
+      <li><b>v1.4.1</b>修复登录报「Failed to fetch」：App 此前直连 Supabase 服务器，而 supabase.co 在部分网络下被阻断。现新增代理支持——主进程默认走系统代理，并在「我的」页可手动填写本机代理（如 Clash 的 7890 端口）；新增「测试连接」按钮可一键诊断网络是否可达。学习数据仍只存于你自己的 Supabase 免费项目。</li>
       <li><b>v1.4.0</b>新增「云端同步」：接入 Supabase，登录账号后学习数据（进度、打卡、生词本、模板收藏等）可在多台设备间同步。「我的」侧栏整合账号登录、同步与退出登录；原「设置」「更新」调整为「我的」下的子项（设置 → 更新）。另修复深色模式下底部提示弹窗白底白字不可见的问题。</li>
       <li><b>v1.3.5</b>恢复 Acrylic 实时高斯模糊毛玻璃（上一版误改为 Mica，失去了实时模糊身后内容的质感）；并新增「禁止最大化」：移除右上角最大化按钮、禁用 F11、杜绝双击标题栏最大化。原因：桌面 Acrylic 需采样窗口背后可见的桌面，一旦最大化铺满全屏，背后不再有桌面可采，Windows 便回退成黑色兜底、毛玻璃随之消失。禁用最大化后窗口永不铺满全屏，毛玻璃与圆角即可常驻、不再丢失。最大化时四边贴屏幕边缘、原生圆角不可见本就是 Windows 11 的正常行为（所有软件均如此），故直接去掉该功能。</li>
       <li><b>v1.3.4</b>修复 v1.3.3 的三处遗留问题：① 应用内更新在部分网络（代理 / 校园网 / 公司网做 TLS 拦截）下报「unable to verify the first certificate」，现已在更新请求中绕过证书校验；② 主窗口原生圆角在 v1.3.3 丢失，根因是无边框窗口需显式声明「roundedCorners:'on'」才会交给 DWM 渲染原生圆角（之前用 CSS 裁切是假圆角）；③ 主界面 Acrylic 毛玻璃此前完全不显示，根因是窗口底色被设成了不透明色、直接盖死了毛玻璃材质，现已将窗口底色改为透明，让系统实时模糊的桌面真正透出。</li>

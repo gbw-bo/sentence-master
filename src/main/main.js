@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, Notification, shell, nativeImage, dialog, screen, nativeTheme, session } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, Notification, shell, nativeImage, dialog, screen, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
@@ -445,23 +445,6 @@ ipcMain.handle('app:quitAndInstall', () => {
 ipcMain.handle('app:openExternal', (e, url) => shell.openExternal(url));
 ipcMain.handle('app:setAutoLaunch', (e, enabled) => { applyAutoLaunch(enabled); return true; });
 ipcMain.handle('app:userDataPath', () => USER_DATA);
-ipcMain.handle('app:setProxy', async (e, addr) => {
-  try {
-    const ses = session.defaultSession;
-    const a = (addr || '').trim();
-    if (!a) { await ses.setProxy({ mode: 'system' }); return { ok: true, mode: 'system' }; }
-    let rules = a;
-    if (!/^(https?|socks5?|socks4):\/\//i.test(a)) {
-      // 纯 host:port 视为 http 代理，同时覆盖 https（Supabase 走 https）
-      rules = 'http=' + a + ';https=' + a;
-    } else {
-      const m = a.match(/\/\/([^:/?#]+:\d+)/);
-      if (m) rules = 'http=' + m[1] + ';https=' + m[1];
-    }
-    await ses.setProxy({ proxyRules: rules });
-    return { ok: true, rules };
-  } catch (err) { return { ok: false, msg: String(err && err.message || err) }; }
-});
 ipcMain.handle('app:dataDir', () => getDataDir());
 ipcMain.handle('app:pickDataDir', async () => {
   if (!mainWindow) return { ok: false, msg: '窗口未就绪' };
@@ -529,10 +512,6 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     if (process.platform === 'win32') app.setAppUserModelId('com.guobowen.sentencemaster');
-
-    // 云端同步：默认读取系统代理（Windows 下即系统设置的代理 / 多数加速器的"系统代理"模式），
-    // 让渲染进程发出的 Supabase 请求能走代理直连境外服务器。用户在「我的」页填的自定义代理会在加载后覆盖此项。
-    try { session.defaultSession.setProxy({ mode: 'system' }); } catch (e) {}
 
     const data = readData();
     const autoLaunched = process.argv.includes('--auto-launched');
