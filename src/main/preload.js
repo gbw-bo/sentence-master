@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('api', {
   openExternal: (url) => ipcRenderer.invoke('app:openExternal', url),
   setAutoLaunch: (v) => ipcRenderer.invoke('app:setAutoLaunch', v),
   userDataPath: () => ipcRenderer.invoke('app:userDataPath'),
+  setProxy: (addr) => ipcRenderer.invoke('app:setProxy', addr),
   dataDir: () => ipcRenderer.invoke('app:dataDir'),
   pickDataDir: () => ipcRenderer.invoke('app:pickDataDir'),
   exportData: () => ipcRenderer.invoke('app:exportData'),
