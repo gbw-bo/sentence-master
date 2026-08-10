@@ -824,6 +824,7 @@ function renderHistory() {
         <span class="tag" style="background:var(--accent-soft);color:var(--accent)">${esc(s.cat)}</span>
         <span style="font-weight:800">${esc(s.cn)}</span>
         ${learnedTag} ${learnedDate}
+        <span style="margin-left:auto"><button class="btn sm" style="border-color:rgba(209,52,56,.4);color:var(--bad)" onclick="deleteHistory('${s.id}')">🗑 删除</button></span>
       </div>
       <div class="formula" style="margin-top:8px">${esc(s.en)}</div>
       <div style="font-weight:700;margin:14px 0 4px;font-size:14px">✍️ 我的写作（${hist.length}）</div>
@@ -832,6 +833,53 @@ function renderHistory() {
   });
   html += `</div>`;
   return html;
+}
+
+/* ============ 删除历史数据（三个可独立勾选的选项） ============ */
+function deleteHistory(id) {
+  const s = byId[id] || {};
+  modal(`<div style="text-align:left">
+    <h2 style="margin-bottom:4px;font-size:19px">删除历史数据</h2>
+    <div style="color:var(--ink-soft);font-size:13px;margin-bottom:6px">「${esc(s.cn || '')}」— 请勾选要删除的内容（可多选）：</div>
+    <label class="del-opt"><input type="checkbox" id="delHistRec" checked><span>删除本条历史数据<em class="del-desc">从历史记录中移除该条目</em></span></label>
+    <label class="del-opt"><input type="checkbox" id="delHistLearn"><span>删除学习记录<em class="del-desc">该句式将重置为未学习状态</em></span></label>
+    <label class="del-opt"><input type="checkbox" id="delHistWrite"><span>仅删除本句的造句<em class="del-desc">清空已保存的句子，可重新造句</em></span></label>
+    <div class="btn-row" style="justify-content:flex-end;margin-top:18px">
+      <button class="btn" onclick="closeModal()">取消</button>
+      <button class="btn" style="background:var(--bad);color:#fff;border-color:var(--bad)" onclick="confirmDeleteHistory('${id}')">确认删除</button>
+    </div>
+  </div>`);
+}
+function confirmDeleteHistory(id) {
+  const chk = n => { const e = document.getElementById(n); return e ? e.checked : false; };
+  const delRec = chk('delHistRec'), delLearn = chk('delHistLearn'), delWrite = chk('delHistWrite');
+  if (!delRec && !delLearn && !delWrite) { toast('请至少勾选一项再删除'); return; }
+  if (delRec) {
+    // 删除本条历史数据：进度 + 写作历史 + 造句 + 今日计划一并移除
+    delete DATA.progress[id];
+    delete DATA.writeHistory[id];
+    delete DATA.writings[id];
+    if (DATA.todayPlan) {
+      DATA.todayPlan.ids = (DATA.todayPlan.ids || []).filter(x => x !== id);
+      DATA.todayPlan.doneIds = (DATA.todayPlan.doneIds || []).filter(x => x !== id);
+    }
+  } else {
+    if (delLearn) {
+      // 删除学习记录：该句式重置为未学习
+      delete DATA.progress[id];
+      if (DATA.todayPlan) DATA.todayPlan.doneIds = (DATA.todayPlan.doneIds || []).filter(x => x !== id);
+    }
+    if (delWrite) {
+      // 仅删除本句的造句
+      delete DATA.writeHistory[id];
+      delete DATA.writings[id];
+    }
+  }
+  save();
+  closeModal();
+  renderHistory();
+  renderSidebar();
+  toast('已删除 ✔');
 }
 
 /* ============ 更新 ============ */
@@ -852,7 +900,8 @@ async function renderUpdate() {
   <div class="card" style="margin-top:16px">
     <div style="font-weight:800;margin-bottom:6px">更新日志</div>
     <div class="changelog"><ul>
-      <li><b>v1.4.3</b>（当前）新增「历史记录」与更新数据保护：① 将原本放在「学习中」第 6 步的「查看历史」移出，在「我的」页新增独立「历史记录」入口，可查看你学过的全部句式与练习时写下的每一句话；② 强化更新安全——每次更新应用前自动备份学习数据与所有设置项，更新后若本地数据意外丢失 / 损坏会自动从备份恢复，确保提醒时间、学习阶段等设置项与学习进度在更新后完整保留。</li>
+      <li><b>v1.4.7</b>（当前）历史数据可删除：在「我的 → 历史记录」的每条句式上点击「🗑 删除」，弹出三个可**独立勾选**的选项——① 删除本条历史数据（移除该条历史记录本身）；② 删除学习记录（该句式重置为未学习状态，可重新学习）；③ 仅删除本句的造句（清空已保存的句子，可重新造句）。三选项可任意多选。电脑端与手机端同步更新，双端版本统一为 1.4.7。</li>
+      <li><b>v1.4.3</b>新增「历史记录」与更新数据保护：① 将原本放在「学习中」第 6 步的「查看历史」移出，在「我的」页新增独立「历史记录」入口，可查看你学过的全部句式与练习时写下的每一句话；② 强化更新安全——每次更新应用前自动备份学习数据与所有设置项，更新后若本地数据意外丢失 / 损坏会自动从备份恢复，确保提醒时间、学习阶段等设置项与学习进度在更新后完整保留。</li>
       <li><b>v1.4.2</b>撤销云端同步、补全返回按钮：经实测，supabase.co 在中国大陆直连被阻断、且 Supabase 需要实名，你无法稳定使用多端同步；故此版本彻底移除了 Supabase 账号 / 同步 / 代理相关代码，「我的」页回归纯本地（仅含设置与关于）。同时修复导航缺陷——「我的 → 设置 → 更新」每一级左上角均新增「← 返回」按钮，可逐级退回上一级菜单。</li>
       <li><b>v1.4.1</b>修复登录报「Failed to fetch」：App 此前直连 Supabase 服务器，而 supabase.co 在部分网络下被阻断。现新增代理支持——主进程默认走系统代理，并在「我的」页可手动填写本机代理（如 Clash 的 7890 端口）；新增「测试连接」按钮可一键诊断网络是否可达。学习数据仍只存于你自己的 Supabase 免费项目。</li>
       <li><b>v1.4.0</b>新增「云端同步」：接入 Supabase，登录账号后学习数据（进度、打卡、生词本、模板收藏等）可在多台设备间同步。「我的」侧栏整合账号登录、同步与退出登录；原「设置」「更新」调整为「我的」下的子项（设置 → 更新）。另修复深色模式下底部提示弹窗白底白字不可见的问题。</li>

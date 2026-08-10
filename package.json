@@ -1,6 +1,6 @@
 {
   "name": "english-sentence-master",
-  "version": "1.4.3",
+  "version": "1.4.7",
   "description": "句式大师 - 每日一句式，英语作文提分神器",
   "main": "src/main/main.js",
   "author": "郭博闻",
