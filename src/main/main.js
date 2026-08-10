@@ -139,6 +139,53 @@ function migrateDataDir(newDir) {
   } catch (e) { console.error('迁移数据目录失败', e); return { ok: false, msg: String(e && e.message || e) }; }
 }
 
+/* ---------------- 更新前自动备份 & 启动自愈恢复 ----------------
+   保证「每次更新之后，更新前的数据（学习进度 + 所有设置项）都完整保留」：
+   · 应用执行更新（退出并运行安装包）之前，先把当前 sm-data.json 与 sm-config.json
+     复制一份带版本号和时间戳的快照到 userData/backups/，仅保留最近 5 份。
+   · 应用启动时若发现本地数据文件缺失或已损坏，则自动从最新一份备份恢复，
+     作为兜底，确保即使更新过程意外清空了数据也不会丢。                */
+const BACKUP_DIR = path.join(USER_DATA, 'backups');
+function dataFileUsable(p) {
+  try { JSON.parse(fs.readFileSync(p, 'utf8')); return true; } catch (e) { return false; }
+}
+function backupBeforeUpdate() {
+  try {
+    if (!fs.existsSync(BACKUP_DIR)) fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    const ver = APP_VERSION;
+    const ts = new Date().toISOString().replace(/[:.]/g, '-');
+    const srcData = getDataFile();
+    if (fs.existsSync(srcData)) fs.copyFileSync(srcData, path.join(BACKUP_DIR, `sm-data-${ver}-${ts}.json`));
+    if (fs.existsSync(CONFIG_FILE)) fs.copyFileSync(CONFIG_FILE, path.join(BACKUP_DIR, `sm-config-${ver}-${ts}.json`));
+    // 仅保留最近 5 份，避免无限增长
+    const files = fs.readdirSync(BACKUP_DIR)
+      .filter(f => /^sm-data-.*\.json$/.test(f))
+      .map(f => ({ f, t: fs.statSync(path.join(BACKUP_DIR, f)).mtimeMs }))
+      .sort((a, b) => b.t - a.t);
+    files.slice(5).forEach(x => {
+      try { fs.unlinkSync(path.join(BACKUP_DIR, x.f)); } catch (e) {}
+      try { fs.unlinkSync(path.join(BACKUP_DIR, x.f.replace(/^sm-data-/, 'sm-config-'))); } catch (e) {}
+    });
+  } catch (e) { console.error('更新前备份失败', e); }
+}
+function restoreDataIfMissing() {
+  try {
+    const cur = getDataFile();
+    const needRestore = !fs.existsSync(cur) || !dataFileUsable(cur);
+    if (!needRestore) return;                       // 数据完好，无需恢复
+    if (!fs.existsSync(BACKUP_DIR)) return;
+    const files = fs.readdirSync(BACKUP_DIR)
+      .filter(f => /^sm-data-.*\.json$/.test(f))
+      .map(f => ({ f, t: fs.statSync(path.join(BACKUP_DIR, f)).mtimeMs }))
+      .sort((a, b) => b.t - a.t);
+    if (!files.length) return;
+    const src = path.join(BACKUP_DIR, files[0].f);
+    fs.mkdirSync(path.dirname(cur), { recursive: true });
+    fs.copyFileSync(src, cur);
+    console.log('已从更新前备份恢复数据文件：', files[0].f);
+  } catch (e) { console.error('恢复数据失败', e); }
+}
+
 /* ---------------- 图标 ---------------- */
 function buildIcon() {
   const candidates = [
@@ -438,6 +485,7 @@ ipcMain.handle('app:downloadUpdate', () => {
 });
 ipcMain.handle('app:getUpdateState', () => ({ ...updateCache, dev: !app.isPackaged, current: APP_VERSION }));
 ipcMain.handle('app:quitAndInstall', () => {
+  try { backupBeforeUpdate(); } catch (e) { console.error('更新前备份失败', e); }   // 更新前先备份当前数据，确保更新后不丢
   try { if (_dlPath && fs.existsSync(_dlPath)) shell.openPath(_dlPath); } catch (e) {}
   setTimeout(() => app.quit(), 400);
   return true;
@@ -527,6 +575,7 @@ if (!gotLock) {
     const themeMode = (data.settings && data.settings.theme) || 'system';
     try { nativeTheme.themeSource = themeMode === 'system' ? 'system' : (themeMode === 'dark' ? 'dark' : 'light'); } catch (e) {}
 
+    restoreDataIfMissing();   // 启动兜底：若更新后本地数据缺失/损坏，自动从更新前备份恢复，保证学习数据与设置项不丢
     createWindow(show);
     createTray();
     // 系统深浅色变化时，通知渲染层切换主题（处于"跟随系统"时随系统变化；手动模式不受影响）

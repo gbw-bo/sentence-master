@@ -189,7 +189,7 @@ async function navigate(page, opts) {
   if (TOP_PAGES.includes(page)) navStack = [];
   else if (!opts.noPush && currentPage) navStack.push(currentPage);
   currentPage = page;
-  const act = (page === 'settings' || page === 'update') ? 'me' : page;
+  const act = (page === 'settings' || page === 'update' || page === 'history') ? 'me' : page;
   document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.page === act));
   renderSidebar();
   const main = $('#main');
@@ -200,6 +200,7 @@ async function navigate(page, opts) {
   else if (page === 'me') { main.innerHTML = renderMe(); bindMe(); }
   else if (page === 'settings') { main.innerHTML = renderSettings(); bindSettings(); }
   else if (page === 'update') { main.innerHTML = await renderUpdate(); renderUpdateStatus(); }
+  else if (page === 'history') { main.innerHTML = renderHistory(); }
   main.scrollTop = 0;
 }
 function navBack() {
@@ -381,7 +382,6 @@ function stepWrite(s) {
     </div>
     <div class="btn-row" style="margin-top:12px">
       <button class="btn sm" onclick="saveWriteNow('${s.id}')">💾 保存这句</button>
-      <button class="btn sm ghost" onclick="viewWriteHistory('${s.id}')">📜 查看历史（${hist.length}）</button>
     </div>`;
 }
 function updateWordCount() {
@@ -404,18 +404,7 @@ function fmtDate(ts) {
   const d = new Date(ts); const p = n => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
-function viewWriteHistory(id) {
-  const hist = (DATA.writeHistory[id] || []);
-  const s = byId[id];
-  const items = hist.length
-    ? hist.slice().reverse().map((h, i) => `<div class="hist-item">
-        <div class="hist-meta"><span class="hist-idx">#${hist.length - i}</span><span class="hist-date">${fmtDate(h.ts)}</span></div>
-        <div class="hist-text">${esc(h.text)}</div></div>`).join('')
-    : '<div class="empty"><div class="big">📭</div>还没有写过句子，去第六步写一句吧～</div>';
-  modal(`<div style="font-weight:800;font-size:19px">「${esc(s ? s.cn : '')}」的写作历史</div>
-    <div style="color:var(--ink-soft);font-size:13px;margin:6px 0 14px">共 ${hist.length} 条，最新在前。</div>
-    <div class="hist-list">${items}</div>`);
-}
+/* 查看历史已迁移至「我的 → 历史记录」页，原 per-sentence 弹窗不再需要 */
 
 function revealDrill(i) { $('#drill' + i).classList.add('show'); }
 function stepGo(dir) {
@@ -776,6 +765,7 @@ async function doChangeDataDir() {
 
 /* ============ 我的 ============ */
 function renderMe() {
+  const histCount = Object.keys(DATA.writeHistory || {}).length;
   return `<div class="page"><h1>我的</h1><div class="sub">学习数据保存在本机，可随时在「设置」中导出备份；换电脑时用备份文件迁移即可，无需联网账号。</div>
   <div class="card" style="margin-top:8px">
     <div class="set-row" style="border:0;cursor:pointer" onclick="navigate('settings')">
@@ -783,12 +773,66 @@ function renderMe() {
       <div class="ctrl" style="font-size:20px;color:var(--ink-faint)">›</div>
     </div>
   </div>
+  <div class="card" style="margin-top:12px">
+    <div class="set-row" style="border:0;cursor:pointer" onclick="navigate('history')">
+      <div><div class="lab">📜 历史记录</div><div class="desc">查看你学过的所有句式与写下的每一句话${histCount ? '（' + histCount + ' 个句式已有写作）' : ''}</div></div>
+      <div class="ctrl" style="font-size:20px;color:var(--ink-faint)">›</div>
+    </div>
+  </div>
   <div class="card" style="margin-top:16px">
     <div class="set-row" style="border:0"><div><div class="lab">关于</div></div></div>
-    <div class="note" style="margin:0">句式大师 SentenceMaster · 当前版本 ${esc(CURRENT_VER || '')} · 你的学习数据只保存在本机，不上传任何云端服务器。</div>
+    <div class="note" style="margin:0">句式大师 SentenceMaster · 当前版本 ${esc(CURRENT_VER || '')} · 你的学习数据只保存在本机，不上传任何云端服务器。更新应用时，所有学习数据与设置项（提醒时间、学习阶段等）都会自动保留，更新前还会自动备份一份。</div>
   </div></div>`;
 }
 function bindMe() { /* 交互均通过内联 onclick 处理，无需额外绑定 */ }
+
+/* ============ 历史记录 ============ */
+function renderHistory() {
+  const learned = SENTENCES.filter(s => (DATA.progress[s.id] || {}).status === 'learned');
+  const writtenIds = Object.keys(DATA.writeHistory || {});
+  const ids = new Set([...learned.map(s => s.id), ...writtenIds]);
+  const list = [...ids].map(id => byId[id]).filter(Boolean);
+  // 排序：按学会时间或最近一次写作时间，新的在前
+  list.sort((a, b) => {
+    const ta = (DATA.progress[a.id] || {}).learnedAt || (DATA.writeHistory[a.id] && DATA.writeHistory[a.id][0] ? DATA.writeHistory[a.id][0].ts : 0);
+    const tb = (DATA.progress[b.id] || {}).learnedAt || (DATA.writeHistory[b.id] && DATA.writeHistory[b.id][0] ? DATA.writeHistory[b.id][0].ts : 0);
+    return tb - ta;
+  });
+  const writeCount = Object.values(DATA.writeHistory || {}).reduce((n, arr) => n + (arr ? arr.length : 0), 0);
+  let html = `<div class="page">
+    <div class="page-head"><button class="back-btn" onclick="navBack()">← 返回</button></div>
+    <h1>历史记录</h1>
+    <div class="sub">这里汇总了你学过的所有句式，以及练习时写下的每一句话。共 ${list.length} 个句式、${writeCount} 条写作记录。</div>`;
+  if (!list.length) {
+    html += `<div class="empty"><div class="big">📭</div>还没有任何学习记录，去「今日学习」完成第一个句式吧～</div></div>`;
+    return html;
+  }
+  list.forEach(s => {
+    const p = DATA.progress[s.id] || {};
+    const hist = (DATA.writeHistory[s.id] || []);
+    const learnedTag = p.status === 'learned'
+      ? '<span class="tag good">已学会</span>'
+      : '<span class="tag">仅写过</span>';
+    const learnedDate = p.learnedAt ? '<span class="hist-date">学会于 ' + fmtDate(p.learnedAt) + '</span>' : '';
+    const writes = hist.length
+      ? hist.slice().reverse().map((h, i) => `<div class="hist-item">
+          <div class="hist-meta"><span class="hist-idx">#${hist.length - i}</span><span class="hist-date">${fmtDate(h.ts)}</span></div>
+          <div class="hist-text">${esc(h.text)}</div></div>`).join('')
+      : '<div class="note" style="margin:8px 0 0">这一步还没有保存过句子。</div>';
+    html += `<div class="card" style="margin-top:14px">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <span class="tag" style="background:var(--accent-soft);color:var(--accent)">${esc(s.cat)}</span>
+        <span style="font-weight:800">${esc(s.cn)}</span>
+        ${learnedTag} ${learnedDate}
+      </div>
+      <div class="formula" style="margin-top:8px">${esc(s.en)}</div>
+      <div style="font-weight:700;margin:14px 0 4px;font-size:14px">✍️ 我的写作（${hist.length}）</div>
+      <div class="hist-list" style="max-height:none">${writes}</div>
+    </div>`;
+  });
+  html += `</div>`;
+  return html;
+}
 
 /* ============ 更新 ============ */
 async function renderUpdate() {
@@ -808,7 +852,8 @@ async function renderUpdate() {
   <div class="card" style="margin-top:16px">
     <div style="font-weight:800;margin-bottom:6px">更新日志</div>
     <div class="changelog"><ul>
-      <li><b>v1.4.2</b>（当前）撤销云端同步、补全返回按钮：经实测，supabase.co 在中国大陆直连被阻断、且 Supabase 需要实名，你无法稳定使用多端同步；故此版本彻底移除了 Supabase 账号 / 同步 / 代理相关代码，「我的」页回归纯本地（仅含设置与关于）。同时修复导航缺陷——「我的 → 设置 → 更新」每一级左上角均新增「← 返回」按钮，可逐级退回上一级菜单。</li>
+      <li><b>v1.4.3</b>（当前）新增「历史记录」与更新数据保护：① 将原本放在「学习中」第 6 步的「查看历史」移出，在「我的」页新增独立「历史记录」入口，可查看你学过的全部句式与练习时写下的每一句话；② 强化更新安全——每次更新应用前自动备份学习数据与所有设置项，更新后若本地数据意外丢失 / 损坏会自动从备份恢复，确保提醒时间、学习阶段等设置项与学习进度在更新后完整保留。</li>
+      <li><b>v1.4.2</b>撤销云端同步、补全返回按钮：经实测，supabase.co 在中国大陆直连被阻断、且 Supabase 需要实名，你无法稳定使用多端同步；故此版本彻底移除了 Supabase 账号 / 同步 / 代理相关代码，「我的」页回归纯本地（仅含设置与关于）。同时修复导航缺陷——「我的 → 设置 → 更新」每一级左上角均新增「← 返回」按钮，可逐级退回上一级菜单。</li>
       <li><b>v1.4.1</b>修复登录报「Failed to fetch」：App 此前直连 Supabase 服务器，而 supabase.co 在部分网络下被阻断。现新增代理支持——主进程默认走系统代理，并在「我的」页可手动填写本机代理（如 Clash 的 7890 端口）；新增「测试连接」按钮可一键诊断网络是否可达。学习数据仍只存于你自己的 Supabase 免费项目。</li>
       <li><b>v1.4.0</b>新增「云端同步」：接入 Supabase，登录账号后学习数据（进度、打卡、生词本、模板收藏等）可在多台设备间同步。「我的」侧栏整合账号登录、同步与退出登录；原「设置」「更新」调整为「我的」下的子项（设置 → 更新）。另修复深色模式下底部提示弹窗白底白字不可见的问题。</li>
       <li><b>v1.3.5</b>恢复 Acrylic 实时高斯模糊毛玻璃（上一版误改为 Mica，失去了实时模糊身后内容的质感）；并新增「禁止最大化」：移除右上角最大化按钮、禁用 F11、杜绝双击标题栏最大化。原因：桌面 Acrylic 需采样窗口背后可见的桌面，一旦最大化铺满全屏，背后不再有桌面可采，Windows 便回退成黑色兜底、毛玻璃随之消失。禁用最大化后窗口永不铺满全屏，毛玻璃与圆角即可常驻、不再丢失。最大化时四边贴屏幕边缘、原生圆角不可见本就是 Windows 11 的正常行为（所有软件均如此），故直接去掉该功能。</li>
