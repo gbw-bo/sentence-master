@@ -1,0 +1,30 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('api', {
+  readData: () => ipcRenderer.invoke('data:read'),
+  writeData: (d) => ipcRenderer.invoke('data:write', d),
+  version: () => ipcRenderer.invoke('app:version'),
+  checkUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
+  downloadUpdate: () => ipcRenderer.invoke('app:downloadUpdate'),
+  getUpdateState: () => ipcRenderer.invoke('app:getUpdateState'),
+  quitAndInstall: () => ipcRenderer.invoke('app:quitAndInstall'),
+  applyTheme: (mode) => ipcRenderer.send('app:applyTheme', mode),
+  onUpdateAvailable: (cb) => ipcRenderer.on('update:available', (e, d) => cb(d)),
+  onUpdateProgress: (cb) => ipcRenderer.on('update:progress', (e, d) => cb(d)),
+  onUpdateDownloaded: (cb) => ipcRenderer.on('update:downloaded', (e, d) => cb(d)),
+  onUpdateError: (cb) => ipcRenderer.on('update:error', (e, d) => cb(d)),
+  openExternal: (url) => ipcRenderer.invoke('app:openExternal', url),
+  setAutoLaunch: (v) => ipcRenderer.invoke('app:setAutoLaunch', v),
+  userDataPath: () => ipcRenderer.invoke('app:userDataPath'),
+  dataDir: () => ipcRenderer.invoke('app:dataDir'),
+  pickDataDir: () => ipcRenderer.invoke('app:pickDataDir'),
+  exportData: () => ipcRenderer.invoke('app:exportData'),
+  importData: () => ipcRenderer.invoke('app:importData'),
+  minimize: () => ipcRenderer.send('win:minimize'),
+  maximize: () => ipcRenderer.send('win:maximize'),
+  close: () => ipcRenderer.send('win:close'),
+  notify: (title, body) => ipcRenderer.send('app:notify', { title, body }),
+  onNav: (cb) => ipcRenderer.on('nav', (e, page) => cb(page)),
+  onNag: (cb) => ipcRenderer.on('nag', (e) => cb()),
+  onTheme: (cb) => ipcRenderer.on('theme', (e, isDark) => cb(isDark))
+});

@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:" />
+  <title>句式大师 · 每日一句式</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="chrome">
+    <div class="brand"><span class="dot"></span>句式大师 <span style="font-weight:400;opacity:.8;font-size:12px;">SentenceMaster 1.4.0</span></div>
+    <div class="win-btns">
+      <button id="btnMin" title="最小化">—</button>
+      <button id="btnClose" title="关闭">✕</button>
+    </div>
+  </div>
+
+  <div id="app">
+    <aside id="sidebar">
+      <div class="nav-item active" data-page="learn"><span class="ic">📘</span>今日学习 <span class="badge" id="navLearnBadge">0</span></div>
+      <div class="nav-item" data-page="review"><span class="ic">🔁</span>智能复习 <span class="badge muted" id="navReviewBadge">0</span></div>
+      <div class="nav-item" data-page="library"><span class="ic">📚</span>句式库</div>
+      <div class="nav-item" data-page="template"><span class="ic">✍️</span>作文模板</div>
+      <div class="nav-item" data-page="me"><span class="ic">👤</span>我的</div>
+      <div class="side-foot">
+        <div class="streak-card">
+          <div class="num" id="streakNum">0</div>
+          <div class="lbl">连续打卡天数 🔥</div>
+        </div>
+      </div>
+    </aside>
+
+    <main id="main"><!-- 页面内容由 app.js 渲染 --></main>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <!-- 数据脚本（先于 app.js 加载，挂到 window 上） -->
+  <script src="../data/sentences-a.js"></script>
+  <script src="../data/sentences-b.js"></script>
+  <script src="../data/sentences-c.js"></script>
+    <script src="../data/templates.js"></script>
+    <script src="vendor/supabase.umd.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>

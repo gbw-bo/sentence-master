@@ -1,0 +1,72 @@
+{
+  "name": "english-sentence-master",
+  "version": "1.4.0",
+  "description": "句式大师 - 每日一句式，英语作文提分神器",
+  "main": "src/main/main.js",
+  "author": "郭博闻",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win",
+    "pack": "electron-builder --win --dir",
+    "release": "electron-builder --win && node publish-gh.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.112.2",
+    "electron-updater": "^6.8.9"
+  },
+  "devDependencies": {
+    "electron": "31.7.7",
+    "electron-builder": "24.13.3"
+  },
+  "build": {
+    "appId": "com.guobowen.sentencemaster",
+    "productName": "SentenceMaster",
+    "copyright": "Copyright © 2026",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "build/icon.png",
+      "build/icon.ico",
+      "package.json",
+      "!**/*.map",
+      "!**/.shots/**",
+      "!**/*.log"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "SentenceMaster-${version}-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "句式大师",
+      "installerLanguages": [
+        "zh_CN"
+      ],
+      "language": "2052"
+    },
+    "portable": {
+      "artifactName": "SentenceMaster-${version}-Portable.${ext}"
+    }
+  }
+}
